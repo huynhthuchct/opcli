@@ -18,6 +18,7 @@ export interface WorkPackage {
   updatedAt: string;
   startDate: string;
   dueDate: string;
+  loggedTime?: number;
 }
 
 export interface WorkPackageDetail extends WorkPackage {
@@ -173,6 +174,7 @@ export class OpenProjectClient {
       throw new Error(msg);
     }
 
+    if (res.status === 204) return undefined;
     return res.json();
   }
 
@@ -232,6 +234,11 @@ export class OpenProjectClient {
     if (assignee === "me") {
       const me = await this.getMe();
       assignee = String(me.id);
+    } else if (assignee !== "all" && !/^\d+$/.test(assignee)) {
+      const users = await this.searchUsers(assignee);
+      const user = users.find((candidate) => candidate.login === assignee) || users[0];
+      if (!user) return [];
+      assignee = String(user.id);
     }
     if (assignee !== "all") {
       filters.push({ assignee: { operator: "=", values: [assignee] } });
@@ -242,13 +249,21 @@ export class OpenProjectClient {
     if (options?.version) {
       filters.push({ version: { operator: "=", values: [options.version] } });
     }
-    const params = new URLSearchParams({
-      filters: JSON.stringify(filters),
-      pageSize: "100",
-      sortBy: JSON.stringify([["updatedAt", "desc"]]),
-    });
-    const data = await this.request(`/api/v3/work_packages?${params}`);
-    return (data._embedded?.elements || []).map((el: any) => ({
+    const fetchPage = async (offset: number) => {
+      const params = new URLSearchParams({
+        filters: JSON.stringify(filters),
+        offset: String(offset),
+        pageSize: "500",
+        sortBy: JSON.stringify([["updatedAt", "desc"]]),
+      });
+      return this.request(`/api/v3/work_packages?${params}`);
+    };
+    const firstPage = await fetchPage(1);
+    const firstElements = firstPage._embedded?.elements || [];
+    const pageCount = assignee !== "all" && firstPage.total ? Math.ceil(Number(firstPage.total) / 500) : 1;
+    const remainingPages = await Promise.all(Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => fetchPage(index + 2)));
+    const elements = [firstElements, ...remainingPages.map((page) => page._embedded?.elements || [])].flat();
+    return elements.map((el: any) => ({
       id: el.id,
       subject: el.subject,
       lockVersion: el.lockVersion,
@@ -332,18 +347,19 @@ export class OpenProjectClient {
     fields: {
       subject?: string;
       status?: string;
-      assignee?: string;
+      assignee?: string | null;
       parent?: string;
       startDate?: string;
       dueDate?: string;
       description?: string;
+      percentageDone?: number;
     }
   ): Promise<void> {
     const body: any = { lockVersion };
     const links: any = {};
 
     if (fields.status) links.status = { href: fields.status };
-    if (fields.assignee) links.assignee = { href: fields.assignee };
+    if (fields.assignee !== undefined) links.assignee = fields.assignee ? { href: fields.assignee } : null;
     if (fields.parent) links.parent = { href: fields.parent };
     if (Object.keys(links).length > 0) body._links = links;
     if (fields.startDate !== undefined) body.startDate = fields.startDate;
@@ -352,6 +368,7 @@ export class OpenProjectClient {
     if (fields.description !== undefined) {
       body.description = { raw: fields.description };
     }
+    if (fields.percentageDone !== undefined) body.percentageDone = fields.percentageDone;
 
     await this.request(`/api/v3/work_packages/${id}`, {
       method: "PATCH",
@@ -365,18 +382,38 @@ export class OpenProjectClient {
     spentOn: string,
     comment?: string
   ): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) throw new Error("A valid spent date is required.");
     const body: any = {
-      hours: `PT${hours}H`,
+      hours: this.toDuration(hours),
       spentOn,
       comment: { raw: comment || "" },
       _links: {
-        workPackage: { href: `/api/v3/work_packages/${workPackageId}` },
+        entity: { href: `/api/v3/work_packages/${workPackageId}` },
       },
     };
     await this.request("/api/v3/time_entries", {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+
+  async updateTimeEntry(
+    id: number,
+    fields: { hours: number; spentOn: string; comment?: string }
+  ): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.spentOn)) throw new Error("A valid spent date is required.");
+    await this.request(`/api/v3/time_entries/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        hours: this.toDuration(fields.hours),
+        spentOn: fields.spentOn,
+        comment: { raw: fields.comment || "" },
+      }),
+    });
+  }
+
+  async deleteTimeEntry(id: number): Promise<void> {
+    await this.request(`/api/v3/time_entries/${id}`, { method: "DELETE" });
   }
 
   async getNotifications(options?: { unreadOnly?: boolean; pageSize?: number }): Promise<Notification[]> {
@@ -427,28 +464,50 @@ export class OpenProjectClient {
     return Math.round(hours * 100) / 100;
   }
 
-  async getTimeEntries(from: string, to: string, options?: { team?: boolean }): Promise<TimeEntry[]> {
+  private toDuration(hours: number): string {
+    if (!Number.isFinite(hours) || hours <= 0) throw new Error("Logged hours must be greater than 0.");
+    const totalMinutes = Math.round(hours * 60);
+    const wholeHours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return `PT${wholeHours ? `${wholeHours}H` : ""}${minutes ? `${minutes}M` : ""}` || "PT1M";
+  }
+
+  async getTimeEntries(from: string, to: string, options?: { team?: boolean; workPackageId?: number }): Promise<TimeEntry[]> {
     const filters: any[] = [
       { spentOn: { operator: "<>d", values: [from, to] } },
     ];
     if (!options?.team) {
       filters.push({ user: { operator: "=", values: ["me"] } });
     }
-    const params = new URLSearchParams({
-      filters: JSON.stringify(filters),
-      pageSize: "500",
-      sortBy: JSON.stringify([["spentOn", "asc"]]),
-    });
-    const data = await this.request(`/api/v3/time_entries?${params}`);
-    return (data._embedded?.elements || []).map((el: any) => {
-      const wpHref = el._links?.workPackage?.href || "";
+    if (options?.workPackageId !== undefined) {
+      filters.push({ entityId: { operator: "=", values: [String(options.workPackageId)] } });
+    }
+    const fetchPage = async (offset: number): Promise<{ page: any[]; total: number }> => {
+      const params = new URLSearchParams({
+        filters: JSON.stringify(filters),
+        offset: String(offset),
+        pageSize: "500",
+        sortBy: JSON.stringify([["spentOn", "asc"]]),
+      });
+      const data = await this.request(`/api/v3/time_entries?${params}`);
+      return { page: data._embedded?.elements || [], total: Number(data.total || 0) };
+    };
+    const firstPage = await fetchPage(1);
+    const pageCount = firstPage.total > 0 ? Math.ceil(firstPage.total / 500) : 1;
+    const remainingPages = await Promise.all(
+      Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => fetchPage(index + 2)),
+    );
+    const entries = [firstPage.page, ...remainingPages.map((result) => result.page)].flat();
+    return entries.map((el: any) => {
+      const workPackageLink = el._links?.entity || el._links?.workPackage;
+      const wpHref = workPackageLink?.href || "";
       const wpIdMatch = wpHref.match(/\/(\d+)$/);
       return {
         id: el.id,
         spentOn: el.spentOn || "",
         hours: this.parseHours(el.hours || ""),
         workPackageId: wpIdMatch ? Number(wpIdMatch[1]) : 0,
-        workPackageTitle: el._links?.workPackage?.title || "",
+        workPackageTitle: workPackageLink?.title || "",
         comment: el.comment?.raw || "",
         user: el._links?.user?.title || "",
       };

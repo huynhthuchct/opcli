@@ -88,6 +88,22 @@ describe("OpenProjectClient", () => {
     expect(url).toContain("%221899%22");
   });
 
+  it("resolves an assignee email before listing all of that user's work packages", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ _embedded: { elements: [{ id: 144, name: "thuchuynh@chidoanh.com" }] } }),
+    });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ total: 1, _embedded: { elements: [{ id: 83444, subject: "Task", _links: { assignee: { title: "thuchuynh@chidoanh.com" } } }] } }),
+    });
+
+    const tasks = await client.listWorkPackages({ assignee: "thuchuynh@chidoanh.com" });
+
+    expect(tasks).toHaveLength(1);
+    expect(mockFetch.mock.calls[1][0]).toContain("144");
+  });
+
   it("listVersions returns version metadata", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -185,6 +201,120 @@ describe("OpenProjectClient", () => {
       dueDate: "2026-04-01",
       description: { raw: "Updated description" },
     });
+  });
+
+  it("logTime links the time entry to the work package through entity", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({}),
+    });
+
+    await client.logTime(83444, 1.5, "2026-09-28", "Progress update");
+
+    const call = mockFetch.mock.calls[0];
+    expect(call[0]).toBe("https://devtak.cbidigital.com/api/v3/time_entries");
+    expect(call[1].method).toBe("POST");
+    expect(JSON.parse(call[1].body)).toMatchObject({
+      hours: "PT1H30M",
+      spentOn: "2026-09-28",
+      comment: { raw: "Progress update" },
+      _links: {
+        entity: { href: "/api/v3/work_packages/83444" },
+      },
+    });
+  });
+
+  it("reads the work package from an entity link in time entries", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          _embedded: {
+            elements: [
+              {
+                id: 70001,
+                hours: "PT1H30M",
+                spentOn: "2026-09-28",
+                _links: {
+                  entity: { href: "/api/v3/work_packages/83444", title: "Task 83444" },
+                  user: { title: "thuchuynh" },
+                },
+              },
+            ],
+          },
+        }),
+    });
+
+    const entries = await client.getTimeEntries("2026-01-01", "2026-09-28", { team: true });
+
+    expect(entries[0]).toMatchObject({ id: 70001, workPackageId: 83444, hours: 1.5 });
+    expect(entries[0].workPackageTitle).toBe("Task 83444");
+  });
+
+  it("loads all time entry pages when the API result is larger than page size", async () => {
+    const entry = (id: number, taskId: number) => ({
+      id,
+      hours: "PT1H",
+      spentOn: "2026-09-28",
+      _links: { entity: { href: `/api/v3/work_packages/${taskId}` } },
+    });
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            total: 501,
+            count: 500,
+            _embedded: { elements: Array.from({ length: 500 }, (_, index) => entry(index + 1, 100)) },
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ total: 501, count: 1, _embedded: { elements: [entry(2, 83444)] } }),
+      });
+
+    const entries = await client.getTimeEntries("2026-01-01", "2026-09-28", { team: true });
+
+    expect(entries).toHaveLength(501);
+    expect(entries[500].workPackageId).toBe(83444);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[1][0]).toContain("offset=2");
+  });
+
+  it("filters time entries by work package when requested", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ total: 1, count: 1, _embedded: { elements: [] } }),
+    });
+
+    await client.getTimeEntries("2026-01-01", "2026-09-28", { team: true, workPackageId: 83444 });
+
+    const url = new URL(mockFetch.mock.calls[0][0]);
+    expect(url.searchParams.get("filters")).toContain("entityId");
+    expect(url.searchParams.get("filters")).toContain("83444");
+  });
+
+  it("updates a time entry with ISO duration and editable fields", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({}),
+    });
+
+    await client.updateTimeEntry(70001, { hours: 2.25, spentOn: "2026-09-28", comment: "Updated note" });
+
+    const call = mockFetch.mock.calls[0];
+    expect(call[0]).toBe("https://devtak.cbidigital.com/api/v3/time_entries/70001");
+    expect(call[1].method).toBe("PATCH");
+    expect(JSON.parse(call[1].body)).toEqual({ hours: "PT2H15M", spentOn: "2026-09-28", comment: { raw: "Updated note" } });
+  });
+
+  it("deletes a time entry", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
+
+    await client.deleteTimeEntry(70001);
+
+    expect(mockFetch.mock.calls[0][0]).toBe("https://devtak.cbidigital.com/api/v3/time_entries/70001");
+    expect(mockFetch.mock.calls[0][1].method).toBe("DELETE");
   });
 
   it("createRelation posts relation body to work package relations endpoint", async () => {

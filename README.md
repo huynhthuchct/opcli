@@ -35,6 +35,24 @@ Nhập URL OpenProject, username và password. Session được lưu tại `~/.o
 
 ## Sử dụng
 
+### Desktop app
+
+`opcli` có kèm một app Electron nhỏ để xem task, activity, planner và log time nhanh:
+
+```bash
+cd desktop
+npm install
+cd ..
+npm run desktop
+```
+
+Khi mở app lần đầu, nhập OpenProject URL, username và password ở màn hình **Connect to OpenProject**. App gọi trực tiếp OpenProject thông qua client dùng chung của `opcli`; password/session không đi qua renderer. Sau khi đăng nhập, dùng:
+
+- **Overview** để xem giờ đã log, task active và gợi ý giờ còn thiếu.
+- **All tasks** để tìm task, tạo task mới và log time.
+- **Activity** để xem tổng hợp theo tuần/tháng.
+- **Planner** để tạo block kế hoạch, kéo block đổi ngày/giờ và kéo cạnh dưới để đổi thời lượng.
+
 ### Danh sách task
 
 ```bash

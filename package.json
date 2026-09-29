@@ -17,6 +17,8 @@
   ],
   "scripts": {
     "build": "tsc",
+    "desktop:build": "npm run build && npm --prefix desktop run build",
+    "desktop": "npm --prefix desktop start",
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
