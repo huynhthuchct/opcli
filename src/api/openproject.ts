@@ -1,3 +1,4 @@
+import { loginWithOtp, type PromptOtp } from "./login.js";
 import type { OpcliConfig } from "../config/store.js";
 
 export interface User {
@@ -96,61 +97,8 @@ export class OpenProjectClient {
       : "";
   }
 
-  static async login(url: string, username: string, password: string): Promise<string> {
-    const baseUrl = url.replace(/\/$/, "");
-    const loginUrl = `${baseUrl}/login`;
-
-    const getRes = await fetch(loginUrl, { redirect: "manual" });
-    const html = await getRes.text();
-    const csrfMatch = html.match(/name="authenticity_token" value="([^"]+)"/);
-    if (!csrfMatch) {
-      throw new Error("Could not retrieve CSRF token from login page.");
-    }
-    const csrfToken = csrfMatch[1];
-    const getCookie = getRes.headers.get("set-cookie") || "";
-    const getSessionMatch = getCookie.match(/_open_project_session=([^;]+)/);
-    const getSessionCookie = getSessionMatch ? getSessionMatch[1] : "";
-
-    const body = new URLSearchParams({
-      authenticity_token: csrfToken,
-      username,
-      password,
-    });
-    let currentSession = getSessionCookie;
-    let res = await fetch(loginUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `_open_project_session=${currentSession}`,
-      },
-      body: body.toString(),
-      redirect: "manual",
-    });
-
-    const postCookie = res.headers.get("set-cookie") || "";
-    const postMatch = postCookie.match(/_open_project_session=([^;]+)/);
-    if (postMatch) currentSession = postMatch[1];
-
-    while (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location) break;
-      res = await fetch(location, {
-        redirect: "manual",
-        headers: { Cookie: `_open_project_session=${currentSession}` },
-      });
-      const cookie = res.headers.get("set-cookie") || "";
-      const sessionMatch = cookie.match(/_open_project_session=([^;]+)/);
-      if (sessionMatch) currentSession = sessionMatch[1];
-    }
-
-    const verifyRes = await fetch(`${baseUrl}/api/v3/users/me`, {
-      headers: { Cookie: `_open_project_session=${currentSession}` },
-    });
-    if (!verifyRes.ok) {
-      throw new Error("Login failed. Check your username and password.");
-    }
-
-    return currentSession;
+  static async login(url: string, username: string, password: string, promptOtp?: PromptOtp): Promise<string> {
+    return loginWithOtp(url, username, password, promptOtp);
   }
 
   private async request(path: string, options: RequestInit = {}): Promise<any> {

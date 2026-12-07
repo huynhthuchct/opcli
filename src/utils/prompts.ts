@@ -10,6 +10,14 @@ export async function promptCredentials(): Promise<{
   return { username, password: pwd };
 }
 
+export async function promptOtp(): Promise<string> {
+  return password({
+    message: "2FA code from your authenticator app:",
+    mask: "*",
+    validate: (value) => /^\d{6}$/.test(value.trim()) || "Enter the 6-digit code from your authenticator app.",
+  });
+}
+
 export async function promptSelectTask(
   tasks: WorkPackage[]
 ): Promise<WorkPackage> {

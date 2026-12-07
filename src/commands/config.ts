@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { loadConfig, saveConfig } from "../config/store.js";
 import { OpenProjectClient } from "../api/openproject.js";
-import { promptCredentials } from "../utils/prompts.js";
+import { promptCredentials, promptOtp } from "../utils/prompts.js";
 import { input, confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 
@@ -19,7 +19,7 @@ configCommand
     console.log("\nLogging in...");
 
     try {
-      const session = await OpenProjectClient.login(url, username, password);
+      const session = await OpenProjectClient.login(url, username, password, promptOtp);
       const client = new OpenProjectClient({ url, username, password, session });
       const user = await client.getMe();
       console.log(`Authenticated as ${user.firstName} ${user.lastName} (${user.login})`);

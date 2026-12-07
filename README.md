@@ -31,27 +31,13 @@ Yêu cầu Node.js >= 18.
 opcli config setup
 ```
 
-Nhập URL OpenProject, username và password. Session được lưu tại `~/.opcli/config.json`.
+CLI kết nối đến `https://devtak.cbidigital.com`; nhập username và password.
+
+Nếu tài khoản yêu cầu đăng ký 2FA lần đầu, hãy đăng nhập trên web, thêm thiết bị authenticator và hoàn tất xác nhận, rồi chạy lại `opcli config setup`. Khi đăng nhập yêu cầu 2FA, CLI sẽ hỏi mã OTP 6 chữ số từ ứng dụng authenticator. Nếu mã sai hoặc hết hạn, chạy lại setup với mã mới.
+
+Session chỉ được lưu tại `~/.opcli/config.json` sau khi đăng nhập thành công. CLI không lưu mã OTP hay secret của authenticator. Khi session hết hạn, chạy lại `opcli config setup` để đăng nhập và nhập OTP mới nếu được yêu cầu.
 
 ## Sử dụng
-
-### Desktop app
-
-`opcli` có kèm một app Electron nhỏ để xem task, activity, planner và log time nhanh:
-
-```bash
-cd desktop
-npm install
-cd ..
-npm run desktop
-```
-
-Khi mở app lần đầu, nhập OpenProject URL, username và password ở màn hình **Connect to OpenProject**. App gọi trực tiếp OpenProject thông qua client dùng chung của `opcli`; password/session không đi qua renderer. Sau khi đăng nhập, dùng:
-
-- **Overview** để xem giờ đã log, task active và gợi ý giờ còn thiếu.
-- **All tasks** để tìm task, tạo task mới và log time.
-- **Activity** để xem tổng hợp theo tuần/tháng.
-- **Planner** để tạo block kế hoạch, kéo block đổi ngày/giờ và kéo cạnh dưới để đổi thời lượng.
 
 ### Danh sách task
 
